@@ -20,6 +20,102 @@ def get_cached(key, ttl):
 def set_cache(key, data):
     cache[key] = (data, time.time())
 
+# =============================================================
+# LIVE GAMES - ALL SPORTS (API-Sports unified key)
+# =============================================================
+
+LIVE_APIS = {
+    "nba": "https://v2.nba.api-sports.io/games",
+    "nhl": "https://v1.hockey.api-sports.io/games",
+    "nfl": "https://v1.american-football.api-sports.io/games",
+    "football": "https://v3.football.api-sports.io/fixtures",
+}
+
+@app.route("/api/live/all")
+def get_all_live():
+    cache_key = "live_all"
+    cached = get_cached(cache_key, CACHE_TTL_LIVE)
+    if cached:
+        return jsonify(cached)
+    headers = {"x-apisports-key": FOOTBALL_API_KEY}
+    all_games = []
+    # NBA live
+    try:
+        resp = requests.get(LIVE_APIS["nba"], headers=headers, params={"live": "all"}, timeout=10)
+        if resp.status_code == 200:
+            data = resp.json()
+            for g in data.get("response", []):
+                scores = g.get("scores", {})
+                teams = g.get("teams", {})
+                status = g.get("status", {})
+                home_score = 0
+                away_score = 0
+                if scores.get("home") and scores["home"].get("total") is not None:
+                    home_score = scores["home"]["total"]
+                if scores.get("away") and scores["away"].get("total") is not None:
+                    away_score = scores["away"]["total"]
+                quarter = status.get("short", "")
+                clock = status.get("timer") or ""
+                if status.get("long") == "Halftime":
+                    quarter = "HT"
+                    clock = ""
+                all_games.append({"sport": "nba", "home": teams.get("home", {}).get("code", ""), "away": teams.get("away", {}).get("code", ""), "homeFull": teams.get("home", {}).get("name", ""), "awayFull": teams.get("away", {}).get("name", ""), "homeScore": home_score, "awayScore": away_score, "period": quarter, "clock": str(clock), "homeLogo": teams.get("home", {}).get("logo", ""), "awayLogo": teams.get("away", {}).get("logo", "")})
+    except Exception:
+        pass
+    # NHL live
+    try:
+        resp = requests.get(LIVE_APIS["nhl"], headers=headers, params={"live": "all"}, timeout=10)
+        if resp.status_code == 200:
+            data = resp.json()
+            for g in data.get("response", []):
+                scores = g.get("scores", {})
+                teams = g.get("teams", {})
+                status = g.get("periods", {})
+                periods_str = g.get("status", {}).get("short", "")
+                timer = g.get("timer") or ""
+                all_games.append({"sport": "nhl", "home": teams.get("home", {}).get("name", "")[:3].upper(), "away": teams.get("away", {}).get("name", "")[:3].upper(), "homeFull": teams.get("home", {}).get("name", ""), "awayFull": teams.get("away", {}).get("name", ""), "homeScore": scores.get("home") or 0, "awayScore": scores.get("away") or 0, "period": periods_str, "clock": str(timer), "homeLogo": teams.get("home", {}).get("logo", ""), "awayLogo": teams.get("away", {}).get("logo", "")})
+    except Exception:
+        pass
+    # NFL live
+    try:
+        resp = requests.get(LIVE_APIS["nfl"], headers=headers, params={"live": "all"}, timeout=10)
+        if resp.status_code == 200:
+            data = resp.json()
+            for g in data.get("response", []):
+                scores = g.get("scores", {})
+                teams = g.get("teams", {})
+                game_info = g.get("game", {})
+                status = game_info.get("status", {})
+                all_games.append({"sport": "nfl", "home": teams.get("home", {}).get("code", ""), "away": teams.get("away", {}).get("code", ""), "homeFull": teams.get("home", {}).get("name", ""), "awayFull": teams.get("away", {}).get("name", ""), "homeScore": scores.get("home", {}).get("total") or 0, "awayScore": scores.get("away", {}).get("total") or 0, "period": status.get("short", ""), "clock": str(status.get("timer", "")), "homeLogo": teams.get("home", {}).get("logo", ""), "awayLogo": teams.get("away", {}).get("logo", "")})
+    except Exception:
+        pass
+    # Football live
+    try:
+        resp = requests.get(LIVE_APIS["football"], headers=headers, params={"live": "all"}, timeout=10)
+        if resp.status_code == 200:
+            data = resp.json()
+            for fix in data.get("response", []):
+                league = fix.get("league", {})
+                teams = fix.get("teams", {})
+                goals = fix.get("goals", {})
+                status = fix.get("fixture", {}).get("status", {})
+                elapsed = status.get("elapsed") or ""
+                short = status.get("short", "")
+                if short == "HT":
+                    period_str = "HT"
+                else:
+                    period_str = str(elapsed) + "'"
+                all_games.append({"sport": "football", "home": teams.get("home", {}).get("name", "")[:3].upper(), "away": teams.get("away", {}).get("name", "")[:3].upper(), "homeFull": teams.get("home", {}).get("name", ""), "awayFull": teams.get("away", {}).get("name", ""), "homeScore": goals.get("home") or 0, "awayScore": goals.get("away") or 0, "period": period_str, "clock": "", "league": league.get("name", ""), "homeLogo": teams.get("home", {}).get("logo", ""), "awayLogo": teams.get("away", {}).get("logo", "")})
+    except Exception:
+        pass
+    result = {"games": all_games, "count": len(all_games)}
+    set_cache(cache_key, result)
+    return jsonify(result)
+
+# =============================================================
+# ODDS - The Odds API
+# =============================================================
+
 @app.route("/api/odds/<sport>")
 def get_odds(sport):
     if sport not in SPORTS:
@@ -93,6 +189,10 @@ def _extract_best_odds(game):
                             best["draw"] = price
     return best
 
+# =============================================================
+# FOOTBALL SPECIFIC
+# =============================================================
+
 @app.route("/api/football/live")
 def get_football_live():
     cache_key = "football_live"
@@ -164,6 +264,10 @@ def get_football_standings(league):
         return jsonify(result)
     except requests.exceptions.RequestException as e:
         return jsonify({"error": str(e)}), 500
+
+# =============================================================
+# ANALYSIS
+# =============================================================
 
 @app.route("/api/analysis/<sport>")
 def get_analysis(sport):
@@ -264,12 +368,12 @@ def get_sports():
 
 @app.route("/api/health")
 def health():
-    return jsonify({"status": "ok", "version": "1.0.0", "name": "BetAnalyzer Pro API"})
+    return jsonify({"status": "ok", "version": "2.0.0", "name": "BetAnalyzer Pro API"})
 
 @app.route("/")
 def index():
-    return jsonify({"name": "BetAnalyzer Pro API", "version": "1.0.0", "endpoints": ["/api/health", "/api/sports", "/api/odds/<sport>", "/api/odds/all", "/api/football/live", "/api/football/upcoming/<league>", "/api/football/standings/<league>", "/api/analysis/<sport>", "/api/analysis/all", "/api/ticket/generate"]})
+    return jsonify({"name": "BetAnalyzer Pro API", "version": "2.0.0", "endpoints": ["/api/health", "/api/sports", "/api/live/all", "/api/odds/<sport>", "/api/odds/all", "/api/football/live", "/api/football/upcoming/<league>", "/api/football/standings/<league>", "/api/analysis/<sport>", "/api/analysis/all", "/api/ticket/generate"]})
 
 if __name__ == "__main__":
-    print(f"BetAnalyzer Pro API corriendo en puerto {PORT}")
+    print(f"BetAnalyzer Pro API v2 corriendo en puerto {PORT}")
     app.run(host="0.0.0.0", port=PORT, debug=True)
